@@ -143,7 +143,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
  <button class="action" id="pauseButton" disabled>Ⅱ 一時停止</button>
 </div>
 <button class="action reset" id="resetButton">↻ リセット</button>
-<div class="note">スタート音のあと3秒待機して、最初の点灯が始まります。<br>音を鳴らすには、最初にスタートボタンを押してください。</div>
+<div class="note">各セットの開始前に「ピッ・ピッ・ピー」、終了時に「ピッ」と鳴ります。<br>音を鳴らすには、最初にスタートボタンを押してください。</div>
 </main>
 
 <script>
@@ -157,6 +157,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
  let phase = "ready", pausedPhase = "";
  let remaining = duration, totalSets = 3, currentSet = 1, moves = 0;
  let timer = null, lastTick = 0, nextChange = 0, litIndex = -1;
+ let countdownStep = 0, nextCountdownAt = 0;
  let audioContext = null;
 
  function audioReady() {
@@ -166,19 +167,20 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   if (audioContext.state === "suspended") audioContext.resume();
   return audioContext;
  }
- function beep() {
+ function beep(long = false) {
   const ctx = audioReady();
   if (!ctx) return;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
+  const length = long ? 0.62 : 0.18;
   osc.type = "sine";
-  osc.frequency.setValueAtTime(1100, ctx.currentTime);
+  osc.frequency.setValueAtTime(long ? 1250 : 1050, ctx.currentTime);
   gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.24, ctx.currentTime + 0.025);
-  gain.gain.setValueAtTime(0.24, ctx.currentTime + 0.22);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.48);
+  gain.gain.exponentialRampToValueAtTime(0.24, ctx.currentTime + 0.018);
+  gain.gain.setValueAtTime(0.24, ctx.currentTime + length * 0.68);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + length);
   osc.connect(gain); gain.connect(ctx.destination);
-  osc.start(); osc.stop(ctx.currentTime + 0.5);
+  osc.start(); osc.stop(ctx.currentTime + length + 0.02);
  }
  function clearLights() {
   spots.forEach(s => s.classList.remove("lit-y","lit-r"));
@@ -219,14 +221,27 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   $("pauseButton").disabled = true;
   updateDisplay();
  }
+ function startCountdown() {
+  phase = "countdown";
+  countdownStep = 1;
+  lastTick = performance.now();
+  nextCountdownAt = lastTick + 700;
+  clearLights();
+  $("target").textContent = "構えて！";
+  setStatus("⏳ セット開始カウントダウン");
+  $("startButton").disabled = true;
+  $("pauseButton").disabled = false;
+  beep(); // ピッ
+  updateDisplay();
+ }
  function startPractice() {
   phase = "practice";
   remaining = duration;
   lastTick = performance.now();
-  nextChange = lastTick + 3000; // 最初の点灯まで必ず3秒待機
+  nextChange = lastTick; // カウントダウン終了後、すぐに最初の点灯
   clearLights();
-  $("target").textContent = "構えて！ 3秒後にスタート";
-  setStatus("⏳ 最初の点灯まで3秒");
+  $("target").textContent = "スタート！";
+  setStatus(`🏸 ${currentSet}セット目・練習中`);
   $("startButton").disabled = true;
   $("pauseButton").disabled = false;
   updateDisplay();
@@ -241,7 +256,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   updateDisplay();
   if (remaining === 0) {
    currentSet++;
-   startPractice();
+   startCountdown();
   }
  }
  function tick() {
@@ -249,9 +264,23 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   const dt = Math.min(0.25, (now - lastTick) / 1000);
   lastTick = now;
 
-  if (phase === "practice") {
+  if (phase === "countdown") {
+   if (now >= nextCountdownAt) {
+    if (countdownStep === 1) {
+     beep(); // 2回目の短い音
+     countdownStep = 2;
+     nextCountdownAt = now + 700;
+    } else if (countdownStep === 2) {
+     beep(true); // 最後は長い音
+     countdownStep = 3;
+     nextCountdownAt = now + 700;
+    } else {
+     startPractice();
+    }
+   }
+  } else if (phase === "practice") {
    remaining = Math.max(0, remaining - dt);
-   if (remaining <= 0) { startRest(); return; }
+   if (remaining <= 0) { beep(); startRest(); return; }
    if (now >= nextChange) {
     showRandomPoint();
     nextChange = now + speed * 1000;
@@ -260,7 +289,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
    remaining = Math.max(0, remaining - dt);
    if (remaining <= 0) {
     currentSet++;
-    startPractice();
+    startCountdown();
     return;
    }
   }
@@ -273,22 +302,22 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
    totalSets = Math.max(1, Math.min(20, parseInt($("setsInput").value,10) || 1));
    currentSet = 1; moves = 0; remaining = duration;
    audioReady();
-   beep(); // スタート音
+   beep(); // 全体メニュー開始音
    $("startButton").textContent = "▶ 練習中";
-   startPractice();
+   startCountdown();
    timer = setInterval(tick, 50);
   } else if (phase === "paused") {
    phase = pausedPhase;
    lastTick = performance.now();
    $("startButton").disabled = true;
    $("pauseButton").disabled = false;
-   setStatus(phase === "practice" ? "🏸 練習再開！" : "☕ 休憩再開！");
+   setStatus(phase === "countdown" ? "⏳ カウントダウン再開" : phase === "practice" ? "🏸 練習再開！" : "☕ 休憩再開！");
    timer = setInterval(tick, 50);
   }
  }
  $("startButton").addEventListener("click", startOrResume);
  $("pauseButton").addEventListener("click", () => {
-  if (phase !== "practice" && phase !== "rest") return;
+  if (phase !== "countdown" && phase !== "practice" && phase !== "rest") return;
   pausedPhase = phase;
   stopTimer();
   phase = "paused";
