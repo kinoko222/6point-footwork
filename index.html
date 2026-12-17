@@ -44,7 +44,12 @@ input[type=number]{width:100%;margin-top:6px;border:1px solid #cbd8ce;border-rad
 .bar{height:8px;background:#e6ece7;border-radius:99px;overflow:hidden;margin-top:12px}
 .bar>div{height:100%;width:0;background:#176b50;transition:width .08s linear}
 .status{text-align:center;font-size:13px;font-weight:850;margin-top:10px;min-height:20px}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.phase-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
+.phase-caption{font-size:10px;letter-spacing:.12em;color:#64736b;font-weight:900}
+.phase-name{font-size:18px;font-weight:950;color:#175b43;line-height:1.25}
+.phase-hint{font-size:11px;color:#64736b;text-align:right}
+.control-panel .bar{height:11px;margin-top:10px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
 button.action{min-height:52px;font-size:15px}
 button.primary{background:#176b50;color:white;border-color:#176b50}
 .reset{width:100%}
@@ -88,7 +93,25 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   <div class="endline">エンドライン</div>
  </div>
  <div class="legend"><span>🟡 黄色</span><span>🔴 赤色</span></div>
- <div id="target" class="target" aria-live="polite">スタートすると3秒待機します</div>
+ <div id="target" class="target" aria-live="polite">スタートするとカウントダウンが始まります</div>
+</section>
+
+<section class="panel control-panel">
+ <div class="phase-row">
+  <div><div class="phase-caption">NOW</div><div class="phase-name" id="phaseLabel">準備完了</div></div>
+  <div class="phase-hint" id="phaseHint">スタートすると始まります</div>
+ </div>
+ <div class="stats">
+  <div><div class="stat-label" id="timeLabel">練習時間</div><div class="metric" id="timeDisplay">30</div><div class="unit">秒</div></div>
+  <div><div class="stat-label">セット</div><div class="metric" id="setDisplay">1/3</div><div class="unit">SET</div></div>
+  <div><div class="stat-label">移動回数</div><div class="metric" id="movesDisplay">0</div><div class="unit">回</div></div>
+ </div>
+ <div class="bar"><div id="progressBar"></div></div>
+ <div class="status" id="status" aria-live="polite">準備完了！</div>
+ <div class="actions">
+  <button class="action primary" id="startButton">▶ スタート</button>
+  <button class="action" id="pauseButton" disabled>Ⅱ 一時停止</button>
+ </div>
 </section>
 
 <section class="panel">
@@ -128,20 +151,6 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
  </div>
 </section>
 
-<section class="panel">
- <div class="stats">
-  <div><div class="stat-label">残り時間</div><div class="metric" id="timeDisplay">30</div><div class="unit">秒</div></div>
-  <div><div class="stat-label">セット</div><div class="metric" id="setDisplay">1/3</div><div class="unit">SET</div></div>
-  <div><div class="stat-label">移動回数</div><div class="metric" id="movesDisplay">0</div><div class="unit">回</div></div>
- </div>
- <div class="bar"><div id="progressBar"></div></div>
- <div class="status" id="status" aria-live="polite">準備完了！</div>
-</section>
-
-<div class="actions">
- <button class="action primary" id="startButton">▶ スタート</button>
- <button class="action" id="pauseButton" disabled>Ⅱ 一時停止</button>
-</div>
 <button class="action reset" id="resetButton">↻ リセット</button>
 <div class="note">各セットの開始前に「ピッ・ピッ・ピー」、終了時に「ピッ」と鳴ります。<br>音を鳴らすには、最初にスタートボタンを押してください。</div>
 </main>
@@ -157,7 +166,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
  let phase = "ready", pausedPhase = "";
  let remaining = duration, totalSets = 3, currentSet = 1, moves = 0;
  let timer = null, lastTick = 0, nextChange = 0, litIndex = -1;
- let countdownStep = 0, nextCountdownAt = 0;
+ let countdownStep = 0, nextCountdownAt = 0, pausedAt = 0, restDuration = 0;
  let audioContext = null;
 
  function audioReady() {
@@ -187,11 +196,50 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   litIndex = -1;
  }
  function updateDisplay() {
-  $("timeDisplay").textContent = String(Math.ceil(remaining));
+  const shownPhase = phase === "paused" ? pausedPhase : phase;
+  let shownTime = remaining;
+  let pct = 0;
+  let timeLabel = "練習時間";
+  let phaseLabel = "準備完了";
+  let hint = "スタートすると始まります";
+
+  if (shownPhase === "countdown") {
+   const now = performance.now();
+   const untilNext = Math.max(0, (nextCountdownAt - now) / 1000);
+   shownTime = untilNext + (countdownStep === 1 ? 1.4 : countdownStep === 2 ? 0.7 : 0);
+   pct = (2.1 - shownTime) / 2.1 * 100;
+   timeLabel = "開始まで";
+   phaseLabel = "スタート準備";
+   hint = "ピッ・ピッ・ピー！";
+  } else if (shownPhase === "practice") {
+   shownTime = remaining;
+   pct = (duration - remaining) / duration * 100;
+   timeLabel = "練習残り";
+   phaseLabel = "練習中";
+   hint = `${currentSet}セット目`;
+  } else if (shownPhase === "rest") {
+   shownTime = remaining;
+   pct = restDuration > 0 ? (restDuration - remaining) / restDuration * 100 : 100;
+   timeLabel = "休憩残り";
+   phaseLabel = "インターバル";
+   hint = "次のセットまで";
+  } else if (shownPhase === "done") {
+   shownTime = 0;
+   pct = 100;
+   timeLabel = "残り時間";
+   phaseLabel = "終了";
+   hint = "お疲れさまでした！";
+  }
+  if (phase === "paused") {
+   phaseLabel = "一時停止中";
+   hint = "再開ボタンで続きから";
+  }
+  $("timeLabel").textContent = timeLabel;
+  $("timeDisplay").textContent = String(Math.ceil(Math.max(0, shownTime)));
   $("setDisplay").textContent = `${currentSet}/${totalSets}`;
   $("movesDisplay").textContent = String(moves);
-  const pct = phase === "practice" ? (duration - remaining) / duration * 100 :
-              phase === "rest" ? 100 : 0;
+  $("phaseLabel").textContent = phaseLabel;
+  $("phaseHint").textContent = hint;
   $("progressBar").style.width = `${Math.max(0,Math.min(100,pct))}%`;
  }
  function setStatus(message) { $("status").textContent = message; }
@@ -251,6 +299,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
   if (currentSet >= totalSets) { finish(); return; }
   phase = "rest";
   remaining = Math.max(0, Math.min(600, Number($("restInput").value) || 0));
+  restDuration = remaining;
   $("target").textContent = "休憩タイム ☕";
   setStatus("☕ インターバル中");
   updateDisplay();
@@ -307,8 +356,10 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
    startCountdown();
    timer = setInterval(tick, 50);
   } else if (phase === "paused") {
+   const resumedAt = performance.now();
+   if (pausedPhase === "countdown") nextCountdownAt += resumedAt - pausedAt;
    phase = pausedPhase;
-   lastTick = performance.now();
+   lastTick = resumedAt;
    $("startButton").disabled = true;
    $("pauseButton").disabled = false;
    setStatus(phase === "countdown" ? "⏳ カウントダウン再開" : phase === "practice" ? "🏸 練習再開！" : "☕ 休憩再開！");
@@ -319,18 +370,20 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
  $("pauseButton").addEventListener("click", () => {
   if (phase !== "countdown" && phase !== "practice" && phase !== "rest") return;
   pausedPhase = phase;
+  pausedAt = performance.now();
   stopTimer();
   phase = "paused";
   $("startButton").disabled = false;
   $("startButton").textContent = "▶ 再開";
   $("pauseButton").disabled = true;
   setStatus("Ⅱ 一時停止中");
+  updateDisplay();
  });
  $("resetButton").addEventListener("click", () => {
   stopTimer();
   phase = "ready"; pausedPhase = ""; currentSet = 1; moves = 0;
   remaining = duration; clearLights();
-  $("target").textContent = "スタートすると3秒待機します";
+  $("target").textContent = "スタートするとカウントダウンが始まります";
   $("startButton").disabled = false;
   $("startButton").textContent = "▶ スタート";
   $("pauseButton").disabled = true;
